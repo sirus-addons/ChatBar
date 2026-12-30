@@ -28,7 +28,7 @@ CHATBAR_MENU_MAIN_BARBORDER 		= "Mostrar Borde Barra";
 CHATBAR_MENU_MAIN_ADDONCHANNELS 	= "Ocultar Canales Addons";
 CHATBAR_MENU_MAIN_HIDDENBUTTONS		= "Botones Ocultos";
 CHATBAR_MENU_MAIN_RESET				= "Reiniciar Posici\195\179n";
-CHATBAR_MENU_MAIN_REORDER			= "Reordenar Canales";
+CHATBAR_MENU_MAIN_REORDER			= "Ordenar botones de canales";
 
 CHATBAR_MENU_CHANNEL_LEAVE			= "Dejar";
 CHATBAR_MENU_CHANNEL_LIST			= "Mostrar Lista Usuarios Canal";

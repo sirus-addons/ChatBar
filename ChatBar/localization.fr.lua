@@ -26,7 +26,7 @@ CHATBAR_MENU_MAIN_BARBORDER 		= "Afficher le contours de la barre";
 CHATBAR_MENU_MAIN_ADDONCHANNELS 	= "Cacher les canaux d'addons";
 CHATBAR_MENU_MAIN_HIDDENBUTTONS	    = "Cacher les boutons";
 CHATBAR_MENU_MAIN_RESET		        = "R\195\169initialiser la position";
-CHATBAR_MENU_MAIN_REORDER			= "R\195\169organiser les canaux";
+CHATBAR_MENU_MAIN_REORDER			= "Trier les boutons des canaux";
 
 CHATBAR_MENU_CHANNEL_LEAVE			= "Quitter";
 CHATBAR_MENU_CHANNEL_LIST			= "Afficher la liste des utilisateurs du canal";

@@ -29,7 +29,7 @@ CHATBAR_MENU_MAIN_ADDONCHANNELS 	= "Hide Addon Channels";
 CHATBAR_MENU_MAIN_HIDEALL			= "Hide All Buttons";
 CHATBAR_MENU_MAIN_HIDDENBUTTONS		= "Hidden Buttons";
 CHATBAR_MENU_MAIN_RESET				= "Reset Position";
-CHATBAR_MENU_MAIN_REORDER			= "Reorder Channels";
+CHATBAR_MENU_MAIN_REORDER			= "Sort channel buttons";
 CHATBAR_MENU_MAIN_REQCHRONOS		= " (Requires Chronos)";
 
 CHATBAR_MENU_CHANNEL_BLOCK			= "Block \"%s\" Channel";

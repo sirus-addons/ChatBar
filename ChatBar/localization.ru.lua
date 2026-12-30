@@ -35,7 +35,7 @@ CHATBAR_MENU_MAIN_ADDONCHANNELS 	= "Скрыть каналы модификац
 CHATBAR_MENU_MAIN_HIDEALL		= "Скрыть все кнопки";
 CHATBAR_MENU_MAIN_HIDDENBUTTONS	= "Скрыть кнопки";
 CHATBAR_MENU_MAIN_RESET			= "Сбросить расположение";
-CHATBAR_MENU_MAIN_REORDER		= "Переназначить каналы";
+CHATBAR_MENU_MAIN_REORDER		= "Сортировать кнопки каналов";
 CHATBAR_MENU_MAIN_REQCHRONOS		= " (Требуется Chronos)";
 
 CHATBAR_MENU_CHANNEL_BLOCK			= "Блокировать канал \"%s\"";

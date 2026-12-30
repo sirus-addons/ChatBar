@@ -32,7 +32,7 @@ if ( GetLocale() == "deDE" ) then
 	CHATBAR_MENU_MAIN_HIDEALL		= "Alle Buttons verbergen";
 	CHATBAR_MENU_MAIN_HIDDENBUTTONS		= "Versteckte Buttons";
 	CHATBAR_MENU_MAIN_RESET			= "Position zur\195\188cksetzen";
-	CHATBAR_MENU_MAIN_REORDER		= "Channel neu ordnen";
+	CHATBAR_MENU_MAIN_REORDER		= "Kanalschaltflächen sortieren";
 	
 	CHATBAR_MENU_CHANNEL_LEAVE		= "Channel verlassen";
 	CHATBAR_MENU_CHANNEL_LIST		= "Liste der Spieler im Channel ausgeben";

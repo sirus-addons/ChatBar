@@ -95,7 +95,7 @@ v1.0
 --------------------------------------------------
 
 CHAT_BAR_MAX_BUTTONS = 20;
-CHAT_BAR_UPDATE_DELAY = 30;
+CHAT_BAR_UPDATE_DELAY = 0.1;
 CHAT_BAR_LARGEBUTTONSCALE = 1.3;
 ChatBar_VerticalDisplay = false;
 ChatBar_AlternateOrientation = false;
@@ -108,74 +108,124 @@ ChatBar_VerticalDisplay_Sliding = false;
 ChatBar_AlternateDisplay_Sliding = false;
 ChatBar_LargeButtons_Sliding = false;
 ChatBar_HideSpecialChannels = true;
-ChatBar_LastTell = nil;
 ChatBar_StoredStickies = { };
 ChatBar_HiddenButtons = { };
 ChatBar_AltArtDirs = { "SkinSolid", "SkinGlass", "SkinSquares" };
 ChatBar_ChannelBindings = {};
 ChatBar_ButtonScale = 1;
-local BOGUS_CHANNELS;
-
---------------------------------------------------
--- Retell Hook
---------------------------------------------------
-
-hooksecurefunc("SendChatMessage", function(text, chatType, language, target)
-	-- saves target for 'Retell'
-	if chatType == "WHISPER" then
-		ChatBar_LastTell = target;
-	end
-end)
+local orderedButtons;
 
 --------------------------------------------------
 -- Button Functions
 --------------------------------------------------
 
-function ChatBar_UseChatType(chatType, target)
-	local editBox = ChatEdit_ChooseBoxForSend();
-	local chatFrame = editBox.chatFrame;
-	
-	local chatType, channelIndex = string.gmatch(chatType, "([^%d]*)([%d]*)$")();
-	
-	ChatFrame_OpenChat("",chatFrame);
-	if chatType == "WHISPER" then
-		target = ChatEdit_GetLastTellTarget();
-		if not target or target == "" then
-			ChatFrame_OpenChat("/w ", chatFrame);
-		else
-			ChatEdit_ActivateChat(editBox);
-			editBox:SetAttribute("chatType", chatType);
-			editBox:SetAttribute("tellTarget", target);
+local function channelKey(index, name)
+	for i = 1, GetNumDisplayChannels() do
+		local original, header, _, number = GetChannelDisplayInfo(i);
+		if not header and number == index and original and original ~= "" then
+			return original;
 		end
-		ChatEdit_UpdateHeader(editBox);
-		
-	elseif chatType == "CHANNEL" then
-		if target then
-			if type(target) == "string" then
-				target = GetChannelName(target);
+	end
+	return strmatch(name, "^(.-) %- ") or name;
+end
+
+local function resolveChannel(value)
+	if not value then return; end
+	local number, name = GetChannelName(value);
+	if number and number > 0 and name then return number; end
+	if type(value) == "string" then
+		local match;
+		for i = 1, 10 do
+			number, name = GetChannelName(i);
+			if number and number > 0 and name then
+				if channelKey(number, name) == value then return number; end
+				if ChatBar_GetFirstWord(name) == value then
+					if match then return; end
+					match = number;
+				end
 			end
-		elseif channelIndex then
-			target = tonumber(channelIndex);
-		else
-			return
 		end
-		ChatEdit_ActivateChat(editBox);
-		editBox:SetAttribute("channelTarget", target);
-		editBox:SetAttribute("chatType", "CHANNEL");
-		ChatEdit_UpdateHeader(editBox);
-		
-	elseif chatType then
-		ChatEdit_ActivateChat(editBox);
-		editBox:SetAttribute("chatType", chatType);
-		ChatEdit_UpdateHeader(editBox);
+		return match;
 	end
-	
-	local text = (editBox:GetText() or "");
-	
-	if ChatEdit_GetLastTellTarget() == "" and chatType ~= "WHISPER" 
-			and strsub(text, 1, 3) == "/w " then
-		ChatFrame_OpenChat("", chatFrame);
+end
+
+local drafts = {};
+hooksecurefunc("ChatEdit_DeactivateChat", function(box)
+	if box then drafts[box] = nil; end
+end)
+
+local function lastWhisper(sent)
+	local target, kind;
+	if sent then
+		target, kind = ChatEdit_GetLastToldTarget();
+	else
+		target, kind = ChatEdit_GetLastTellTarget();
 	end
+	if target and target ~= "" then
+		return target, kind == "BN_WHISPER" and kind or "WHISPER";
+	end
+end
+
+function ChatBar_UseChatType(chatType, target)
+	if not chatType then return; end
+	local channelIndex = strmatch(chatType, "^CHANNEL(%d+)$");
+	if channelIndex then chatType = "CHANNEL"; end
+	if chatType == "BATTLEGROUND" then chatType = "INSTANCE_CHAT"; end
+	if not ChatTypeInfo[chatType] then return; end
+	if chatType == "CHANNEL" then
+		target = resolveChannel(target or tonumber(channelIndex));
+		if not target or not ChatTypeInfo["CHANNEL"..target] then return; end
+	end
+
+	local active = ChatEdit_GetActiveWindow();
+	local box = active or ChatEdit_ChooseBoxForSend();
+	if not box then return; end
+	local text = (box.setText == 1 and box.text) or box:GetText() or "";
+	local previous = box:GetAttribute("chatType");
+	local whisper = chatType == "WHISPER" or chatType == "BN_WHISPER";
+	if not active then
+		drafts[box] = nil;
+		ChatEdit_ActivateChat(box);
+	end
+	box.setText = 0;
+	local saved = drafts[box];
+	if not saved then
+		saved = { WHISPER = {}, BN_WHISPER = {} };
+		drafts[box] = saved;
+	end
+	local fromWhisper = previous == "WHISPER" or previous == "BN_WHISPER";
+	if fromWhisper then
+		local recipient = box:GetAttribute("tellTarget");
+		if recipient and recipient ~= "" then
+			saved[previous][recipient] = text ~= "" and text ~= "/w " and text or nil;
+		end
+	end
+	if whisper then
+		if not target then
+			target, chatType = lastWhisper();
+			if not target then target, chatType = lastWhisper(true); end
+		end
+		if not fromWhisper and saved.public == nil then
+			saved.public = text ~= "/w " and text or "";
+		end
+		if not target or target == "" then
+			if not fromWhisper then box:SetText("/w "); end
+			return;
+		end
+		text = saved[chatType][target] or "";
+		saved[chatType][target] = nil;
+		if text ~= box:GetText() then box:SetText(""); end
+		box:SetAttribute("tellTarget", target);
+	else
+		if fromWhisper or saved.public ~= nil then
+			text = saved.public or "";
+			saved.public = nil;
+		end
+		if chatType == "CHANNEL" then box:SetAttribute("channelTarget", target); end
+	end
+	box:SetAttribute("chatType", chatType);
+	if text ~= box:GetText() then box:SetText(text); end
+	ChatEdit_UpdateHeader(box);
 end
 
 function ChatBar_StandardButtonClick(self, button, target)
@@ -187,25 +237,22 @@ function ChatBar_StandardButtonClick(self, button, target)
 	end
 end
 
+local function firstLetter(text)
+	return strmatch(text, "^[%z\1-\127\194-\244][\128-\191]*") or "";
+end
+
 function ChatBar_ChannelShortText(index)
 	local channelNum, channelName = GetChannelName(index);
-	if channelNum ~= 0 then
-		if ChatBar_TextChannelNumbers then
-			return channelNum;
-		else
-			local text = strsub(channelName,1,CHATBAR_CHAR_LENGTH);
-			local suffix = strmatch(channelName, "%((.-)%)");
-			if suffix then
-				text = text..strsub(suffix,1,CHATBAR_CHAR_LENGTH);
-			end
-			return text;
-		end
+	if channelNum and channelNum > 0 and channelName then
+		if ChatBar_TextChannelNumbers then return channelNum; end
+		local suffix = strmatch(channelName, "%((.-)%)");
+		return firstLetter(channelName)..(suffix and firstLetter(suffix) or "");
 	end
 end
 
 function ChatBar_ChannelText(index)
 	local channelNum, channelName = GetChannelName(index);
-	if channelNum ~= 0 then
+	if channelNum and channelNum > 0 and channelName then
 		return channelNum..") "..channelName;
 	end
 	return "";
@@ -213,19 +260,13 @@ end
 
 function ChatBar_ChannelShow(index)
 	local channelNum, channelName = GetChannelName(index);
-	if channelNum ~= 0 then
+	if channelNum and channelNum > 0 and channelName then
 		if ChatBar_HideSpecialChannels then
 			--Special Hidden Whisper Ignores
 			if IsAddOnLoaded("Sky") then
 				if string.len(channelName) >= 3 and string.sub(channelName,1,3) == "Sky" then
 					--Hide Sky channels
 					return;
-				end
-				for i, bogusName in ipairs(BOGUS_CHANNELS) do
-					if channelName == bogusName then
-						--Hide reorder channels
-						return;
-					end
 				end
 			elseif IsAddOnLoaded("CallToArms") and channelName == CTA_DEFAULT_RAID_CHANNEL then
 				--Hide CallToArms channel
@@ -241,7 +282,8 @@ function ChatBar_ChannelShow(index)
 				return;
 			end
 		end
-		return not ChatBar_HiddenButtons[ChatBar_GetFirstWord(channelName)];
+		return not ChatBar_HiddenButtons[channelKey(channelNum, channelName)]
+			and not ChatBar_HiddenButtons[ChatBar_GetFirstWord(channelName)];
 	end
 end
 
@@ -278,7 +320,7 @@ ChatBar_ChatTypes = {
 		blockable = true,
 		blockExtra = {"PARTY_LEADER"};
 		show = function()
-			return UnitExists("party1") and (not ChatBar_HiddenButtons[CHAT_MSG_PARTY]);
+			return IsInGroup(LE_PARTY_CATEGORY_HOME) and not ChatBar_HiddenButtons[CHAT_MSG_PARTY];
 		end
 	},
 	{
@@ -289,7 +331,7 @@ ChatBar_ChatTypes = {
 		blockable = true,
 		blockExtra = {"RAID_LEADER"};
 		show = function()
-			return (GetNumRaidMembers() > 0) and (not ChatBar_HiddenButtons[CHAT_MSG_RAID]);
+			return IsInRaid(LE_PARTY_CATEGORY_HOME) and not ChatBar_HiddenButtons[CHAT_MSG_RAID];
 		end
 	},
 	{
@@ -298,18 +340,20 @@ ChatBar_ChatTypes = {
 		text = function() return CHAT_MSG_RAID_WARNING; end,
 		click = ChatBar_StandardButtonClick,
 		show = function()
-			return (GetNumRaidMembers() > 0) and (IsRaidLeader() or IsRaidOfficer()) and (not ChatBar_HiddenButtons[CHAT_MSG_RAID_WARNING]);
+			return IsInRaid(LE_PARTY_CATEGORY_HOME) and not ChatBar_HiddenButtons[CHAT_MSG_RAID_WARNING]
+				and (UnitIsGroupLeader("player", LE_PARTY_CATEGORY_HOME) or UnitIsGroupAssistant("player", LE_PARTY_CATEGORY_HOME));
 		end
 	},
 	{
-		type = "BATTLEGROUND",
+		type = "INSTANCE_CHAT",
 		shortText = function() return CHATBAR_BATTLEGROUND_ABRV; end,
-		text = function() return CHAT_MSG_BATTLEGROUND; end,
+		text = function() return INSTANCE_CHAT or CHAT_MSG_BATTLEGROUND; end,
 		click = ChatBar_StandardButtonClick,
 		blockable = true,
-		blockExtra = {"BATTLEGROUND_LEADER"};
+		blockExtra = {"INSTANCE_CHAT_LEADER"};
 		show = function()
-			return (select(2, IsInInstance()) == "pvp") and (not ChatBar_HiddenButtons[CHAT_MSG_BATTLEGROUND]);
+			return IsInGroup(LE_PARTY_CATEGORY_INSTANCE) and not ChatBar_HiddenButtons[CHAT_MSG_BATTLEGROUND]
+				and not ChatBar_HiddenButtons[INSTANCE_CHAT];
 		end
 	},
 	{
@@ -330,7 +374,7 @@ ChatBar_ChatTypes = {
 		click = ChatBar_StandardButtonClick,
 		blockable = true,
 		show = function()
-			return CanEditOfficerNote() and (not ChatBar_HiddenButtons[CHAT_MSG_OFFICER]);
+			return IsInGuild() and CanEditOfficerNote() and not ChatBar_HiddenButtons[CHAT_MSG_OFFICER];
 		end
 	},
 	{
@@ -434,13 +478,14 @@ ChatBar_BarTypes = {};
 function ChatBar_OnLoad(self)
 	self:RegisterEvent("UPDATE_CHAT_COLOR");
 	self:RegisterEvent("CHAT_MSG_CHANNEL_NOTICE");
-	self:RegisterEvent("PARTY_MEMBERS_CHANGED");
-	self:RegisterEvent("RAID_ROSTER_UPDATE");
+	self:RegisterEvent("GROUP_ROSTER_UPDATE");
+	self:RegisterEvent("PARTY_LEADER_CHANGED");
+	self:RegisterEvent("PLAYER_ENTERING_WORLD");
 	self:RegisterEvent("PLAYER_GUILD_UPDATE");
 	self:RegisterEvent("VARIABLES_LOADED");
 	self:RegisterEvent("PLAYER_LOGIN");
 	self:RegisterForDrag("LeftButton");
-	self.velocity = 0;
+	self.count = 0;
 	if (Eclipse) then
 		--Register with VisibilityOptions
 		Eclipse.registerForVisibility( {
@@ -453,25 +498,41 @@ function ChatBar_OnLoad(self)
 end
 
 function ChatBar_ShowIf()
-	return ChatBarFrame.isSliding or ChatBarFrame.isMoving or (type(ChatBarFrame.count)=="number") or ((UIDROPDOWNMENU_OPEN_MENU=="ChatBar_DropDown" and (MouseIsOver(DropDownList1) or (UIDROPDOWNMENU_MENU_LEVEL==2 and MouseIsOver(DropDownList2))))==1);
+	return ChatBarFrame.isSliding or ChatBarFrame.isMoving or type(ChatBarFrame.count) == "number"
+		or (UIDROPDOWNMENU_OPEN_MENU == ChatBar_DropDown and (DropDownList1:IsMouseOver() or (UIDROPDOWNMENU_MENU_LEVEL == 2 and DropDownList2:IsMouseOver())));
+end
+
+local function flashButton(kind)
+	local index = ChatBar_BarTypes[kind];
+	if not index then return; end
+	local flash = _G["ChatBarFrameButton"..index.."Flash"];
+	if not flash.pulse then
+		local group = flash:CreateAnimationGroup();
+		local fadeIn = group:CreateAnimation("Alpha");
+		fadeIn:SetOrder(1);
+		fadeIn:SetDuration(0.5);
+		fadeIn:SetFromAlpha(0);
+		fadeIn:SetToAlpha(1);
+		local fadeOut = group:CreateAnimation("Alpha");
+		fadeOut:SetOrder(2);
+		fadeOut:SetDuration(0.5);
+		fadeOut:SetFromAlpha(1);
+		fadeOut:SetToAlpha(0);
+		group:SetScript("OnFinished", function() flash:Hide(); end);
+		flash.pulse = group;
+	end
+	flash.pulse:Stop();
+	flash:Show();
+	flash.pulse:Play();
 end
 
 function ChatBar_OnEvent(self, event, ...)
-	local target = select(8, ...)
-	if event == "UPDATE_CHAT_COLOR" then
+	if event == "UPDATE_CHAT_COLOR" or event == "CHAT_MSG_CHANNEL_NOTICE" or event == "GROUP_ROSTER_UPDATE"
+	or event == "PARTY_LEADER_CHANGED" or event == "PLAYER_GUILD_UPDATE" or event == "PLAYER_ENTERING_WORLD" then
 		self.count = 0;
-	elseif event == "CHAT_MSG_CHANNEL_NOTICE" then
-		self.count = 0;
-	elseif event == "PARTY_MEMBERS_CHANGED" then
-		self.count = 0;
-	elseif event == "RAID_ROSTER_UPDATE" then
-		self.count = 0;
-	elseif event == "PLAYER_GUILD_UPDATE" then
-		self.count = 0;
-	elseif event == "CHAT_MSG_CHANNEL" and type(target) == "number" then
-		if ChatBar_BarTypes["CHANNEL"..target] then
-			UIFrameFlash(_G["ChatBarFrameButton"..ChatBar_BarTypes["CHANNEL"..target].."Flash"], .5, .5, 1.1);
-		end
+	elseif event == "CHAT_MSG_CHANNEL" then
+		local target = select(8, ...);
+		if type(target) == "number" then flashButton("CHANNEL"..target); end
 	elseif event == "VARIABLES_LOADED" then
 		ChatBar_UpdateArt();
 		ChatBar_UpdateButtonOrientation();
@@ -483,24 +544,23 @@ function ChatBar_OnEvent(self, event, ...)
 	elseif event == "PLAYER_LOGIN" then
 		self.applyStickies = true;
 	else
-		if ChatBar_BarTypes[strsub(event,10)] then
-			UIFrameFlash(_G["ChatBarFrameButton"..ChatBar_BarTypes[strsub(event,10)].."Flash"], .5, .5, 1.1);
-		end
+		local kind = strsub(event, 10):gsub("_LEADER$", "");
+		flashButton(kind == "BN_WHISPER" and "WHISPER" or kind);
 	end
 end
 
 function ChatBar_ApplyStickies()
+	if ChatBar_StoredStickies.INSTANCE_CHAT == nil then
+		ChatBar_StoredStickies.INSTANCE_CHAT = ChatBar_StoredStickies.BATTLEGROUND;
+	end
 	for chatType, enabled in pairs(ChatBar_StoredStickies) do
-		if enabled then
-			ChatTypeInfo[chatType].sticky = enabled;
+		if ChatTypeInfo[chatType] then
+			ChatTypeInfo[chatType].sticky = (enabled == 1 or enabled == true) and 1 or 0;
 		end
 	end
 end
 
---ConstantInitialVelocity = 10;
-local ConstantVelocityModifier = 1.25;
-local ConstantJerk = 3*ConstantVelocityModifier;
-local ConstantSnapLimit = 2;
+local slideDuration = 0.26;
 
 function ChatBar_OnUpdate(self, elapsed)
 	
@@ -509,54 +569,31 @@ function ChatBar_OnUpdate(self, elapsed)
 		ChatBar_ApplyStickies();
 	end
 	
-	if (self.slidingEnabled) and (self.isSliding) and (self.velocity) and (self.endsize) then
-		local currSize = ChatBar_GetSize();
-		if (math.abs(currSize - self.endsize) < ConstantSnapLimit) then
-			ChatBar_SetSize(self.endsize);
-			ChatBarFrame.isSliding = nil;
-			self.velocity = 0;
-			if (ChatBar_VerticalDisplay_Sliding or ChatBar_AlternateDisplay_Sliding 
-					or ChatBar_LargeButtons_Sliding) and (self:GetWidth() <= 17) and (self:GetHeight() <= 17) then
-				if (ChatBar_VerticalDisplay_Sliding) then
-					ChatBar_VerticalDisplay_Sliding = nil;
-					ChatBar_Toggle_VerticalButtonOrientation();
-				elseif (ChatBar_AlternateDisplay_Sliding) then
-					ChatBar_AlternateDisplay_Sliding = nil;
-					ChatBar_Toggle_AlternateButtonOrientation();
-				elseif (ChatBar_LargeButtons_Sliding) then
-					ChatBar_LargeButtons_Sliding = nil;
-					ChatBar_Toggle_LargeButtons();
+	if self.isSliding then
+		self.slideTime = math.min(self.slideTime + elapsed, slideDuration);
+		local t = self.slideTime / slideDuration;
+		ChatBar_SetSize(self.startsize + (self.endsize - self.startsize) * t * t * (3 - 2 * t));
+		if t == 1 then
+			self.isSliding = nil;
+			if self.endsize == 16 then
+				if ChatBar_VerticalDisplay_Sliding then ChatBar_VerticalDisplay = not ChatBar_VerticalDisplay; end
+				if ChatBar_AlternateDisplay_Sliding then ChatBar_AlternateOrientation = not ChatBar_AlternateOrientation; end
+				if ChatBar_LargeButtons_Sliding then
+					ChatBar_ButtonScale = ChatBar_ButtonScale == 1 and CHAT_BAR_LARGEBUTTONSCALE or 1;
+					ChatBar_UpdateButtonSizes();
 				end
+				ChatBar_VerticalDisplay_Sliding, ChatBar_AlternateDisplay_Sliding, ChatBar_LargeButtons_Sliding = nil, nil, nil;
+				ChatBar_UpdateButtonOrientation();
 				ChatBar_UpdateOrientationPoint();
+				ChatBar_UpdateButtons();
 			else
 				ChatBar_UpdateOrientationPoint(true);
 			end
-		else
-			--[[
-			local desiredVelocity = ConstantVelocityModifier * (self.endsize - currSize);
-			self.velocity = (1 - ConstantJerk) * self.velocity + ConstantJerk * desiredVelocity;
-			ChatBar_SetSize(currSize + self.velocity * elapsed);
-			]]--
-			--[[
-			local w = 1 - math.exp(-ConstantJerk* elapsed);
-			self.velocity = (1-w)* self.velocity + w*ConstantVelocityModifier*(self.endsize - currSize);
-			ChatBar_SetSize(currSize + self.velocity * elapsed);
-			]]--
-			--[[ incomplete
-			local totalDistance = self.endsize - self.startsize; 
-			local distanceFromStart = self.startsize - currSize;
-			local accel = math.cos(distanceFromStart/totalDistance*math.pi) * ConstantJerk;
-			ChatBar_SetSize(currSize + accel * elapsed * elapsed);
-			]]--
-			local desiredVelocity = ConstantVelocityModifier * (self.endsize - currSize);
-			local acceleration = ConstantJerk * (desiredVelocity - self.velocity);
-			self.velocity = self.velocity + acceleration * elapsed;
-			ChatBar_SetSize(currSize + self.velocity * elapsed);
 		end
-		local frame, init, final, step;
+		local frame, size = nil, ChatBar_GetSize();
 		for i=1, CHAT_BAR_MAX_BUTTONS do
 			frame = _G["ChatBarFrameButton".. i];
-			if (currSize >= i*(16*ChatBar_ButtonScale)+18) then
+			if frame.ChatID and size >= i*(16*ChatBar_ButtonScale)+18 then
 				frame:Show();
 			else
 				frame:Hide();
@@ -565,10 +602,9 @@ function ChatBar_OnUpdate(self, elapsed)
 	elseif (self.count) then
 		if (self.count > CHAT_BAR_UPDATE_DELAY) then
 			self.count = nil;
-			ChatBarFrame.slidingEnabled = true;
 			ChatBar_UpdateButtons();
 		else
-			self.count = self.count+1;
+			self.count = self.count + elapsed;
 		end
 	end
 	
@@ -605,7 +641,8 @@ function ChatBar_Button_OnLoad(self)
 end
 
 function ChatBar_Button_OnClick(self, button)
-	ChatBar_ChatTypes[self.ChatID].click(self, button);
+	local entry = ChatBar_ChatTypes[self.ChatID];
+	if entry then entry.click(self, button); end
 end
 
 function ChatBar_Button_OnEnter(self)
@@ -627,8 +664,9 @@ function ChatBar_OnMouseDown(self, button)
 		ToggleDropDownMenu(1, "ChatBarMenu", ChatBar_DropDown, "cursor");
 	else
 		local x, y = GetCursorPosition();
-		self.xOffset = x - self:GetLeft();
-		self.yOffset = y - self:GetBottom();
+		local scale = self:GetEffectiveScale();
+		self.xOffset = x / scale - self:GetLeft();
+		self.yOffset = y / scale - self:GetBottom();
 	end
 end
 
@@ -636,7 +674,8 @@ function ChatBar_OnDragStart(self)
 	if (not self.isSliding) then
 		local x, y = GetCursorPosition();
 		self:ClearAllPoints();
-		self:SetPoint("BOTTOMLEFT", "UIParent", "BOTTOMLEFT", x-self.xOffset, y-self.yOffset);
+		local scale = self:GetEffectiveScale();
+		self:SetPoint("BOTTOMLEFT", "UIParent", "BOTTOMLEFT", x / scale - self.xOffset, y / scale - self.yOffset);
 		self:StartMoving();
 		self.isMoving = true;
 	end
@@ -667,7 +706,7 @@ function ChatBar_LoadDropDownMenu()
 		ChatBar_CreateHiddenButtonsMenu();
 	elseif (UIDROPDOWNMENU_MENU_VALUE == "AltArtMenu") then
 		ChatBar_CreateAltArtMenu();
-	elseif (strsub(UIDROPDOWNMENU_MENU_VALUE, 1, 7) == "CHANNEL") then
+	elseif type(UIDROPDOWNMENU_MENU_VALUE) == "string" and strsub(UIDROPDOWNMENU_MENU_VALUE, 1, 7) == "CHANNEL" then
 		ChatBar_CreateChannelBindingMenu();
 	else
 		ChatBar_CreateButtonMenu();
@@ -813,10 +852,7 @@ function ChatBar_CreateFrameMenu()
 	--Reorder Channels
 	local info = {};
 	info.text = CHATBAR_MENU_MAIN_REORDER;
-	if (not Chronos) then
-		info.text = info.text..CHATBAR_MENU_MAIN_REQCHRONOS
-		info.disabled = 1;
-	end
+	info.checked = ChatBar_SortChannelButtons;
 	info.func = ChatBar_ReorderChannels;
 	UIDropDownMenu_AddButton(info, UIDROPDOWNMENU_MENU_LEVEL);
 end
@@ -848,7 +884,9 @@ function ChatBar_CreateAltArtMenu()
 end
 
 function ChatBar_CreateButtonMenu()
-	local buttonHeader = ChatBar_ChatTypes[UIDROPDOWNMENU_MENU_VALUE].type;
+	local entry = ChatBar_ChatTypes[UIDROPDOWNMENU_MENU_VALUE];
+	if not entry or not entry.show() then return; end
+	local buttonHeader = entry.type;
 	
 	--Title
 	local info = {};
@@ -861,7 +899,8 @@ function ChatBar_CreateButtonMenu()
 	
 	if channelIndex then
 		local channelNum, channelName = GetChannelName(tonumber(channelIndex));
-		local channelShortName = ChatBar_GetFirstWord(channelName);
+		if not channelNum or channelNum == 0 or not channelName then return; end
+		local channelShortName = channelKey(channelNum, channelName);
 		
 		--Block
 		local info = {};
@@ -874,13 +913,17 @@ function ChatBar_CreateButtonMenu()
 		--Leave
 		local info = {};
 		info.text = CHATBAR_MENU_CHANNEL_LEAVE;
-		info.func = function() LeaveChannelByName(channelNum) end;
+		info.func = function()
+			if resolveChannel(channelShortName) == channelNum then LeaveChannelByName(channelNum); end
+		end;
 		UIDropDownMenu_AddButton(info, UIDROPDOWNMENU_MENU_LEVEL);
 
 		--Channel User List
 		local info = {};
 		info.text = CHATBAR_MENU_CHANNEL_LIST;
-		info.func = function() ListChannelByName(channelNum) end;
+		info.func = function()
+			if resolveChannel(channelShortName) == channelNum then ListChannelByName(channelNum); end
+		end;
 		UIDropDownMenu_AddButton(info, UIDROPDOWNMENU_MENU_LEVEL);
 		
 		--Hide Button
@@ -909,18 +952,15 @@ function ChatBar_CreateButtonMenu()
 	end
 	
 	if buttonHeader == "WHISPER" then
-		local chatFrame = SELECTED_DOCK_FRAME
-		if not chatFrame then
-			chatFrame = DEFAULT_CHAT_FRAME;
-		end
 		
 		--Reply
 		local info = {};
 		info.text = CHATBAR_MENU_WHISPER_REPLY;
 		info.func = function()
-			ChatFrame_ReplyTell(chatFrame)
+			local target, kind = lastWhisper();
+			if target then ChatBar_UseChatType(kind, target); end
 		end;
-		if ChatEdit_GetLastTellTarget(ChatFrameEditBox) == "" then
+		if not lastWhisper() then
 			info.disabled = 1;
 		end
 		UIDropDownMenu_AddButton(info, UIDROPDOWNMENU_MENU_LEVEL);
@@ -929,9 +969,10 @@ function ChatBar_CreateButtonMenu()
 		local info = {};
 		info.text = CHATBAR_MENU_WHISPER_RETELL;
 		info.func = function()
-			ChatFrame_SendTell(ChatBar_LastTell, chatFrame)
+			local target, kind = lastWhisper(true);
+			if target then ChatBar_UseChatType(kind, target); end
 		end;
-		if not ChatBar_LastTell then
+		if not lastWhisper(true) then
 			info.disabled = 1;
 		end
 		UIDropDownMenu_AddButton(info, UIDROPDOWNMENU_MENU_LEVEL);
@@ -953,19 +994,14 @@ function ChatBar_CreateButtonMenu()
 		info.text = CHATBAR_MENU_STICKY;
 		chatType = buttonHeader;
 	end
-	info.func = function()
-		if ChatTypeInfo[chatType].sticky == 1 then
-			ChatTypeInfo[chatType].sticky = 0;
-			ChatBar_StoredStickies[chatType] = 0;
-		else
-			ChatTypeInfo[chatType].sticky = 1;
-			ChatBar_StoredStickies[chatType] = 1;
-		end
-	end;
-	if ChatTypeInfo[chatType].sticky == 1 then
-		info.checked = 1;
-	end
-	if not ChatTypeInfo[chatType] then
+	local settings = ChatTypeInfo[chatType];
+	if settings then
+		info.func = function()
+			settings.sticky = settings.sticky == 1 and 0 or 1;
+			ChatBar_StoredStickies[chatType] = settings.sticky;
+		end;
+		info.checked = settings.sticky == 1;
+	else
 		info.disabled = 1;
 	end
 	UIDropDownMenu_AddButton(info, UIDROPDOWNMENU_MENU_LEVEL);
@@ -983,15 +1019,17 @@ function ChatBar_ReplaceChannelBinding(index, newTarget)
 	end
 	if index then
 		ChatBar_ChannelBindings[index] = newTarget;
-		_G["BINDING_NAME_CHATBAR_CHANNEL"..index] = format(BINDING_NAME_CHATBAR_CHANNEL_FORMAT, newTarget)
+		_G["BINDING_NAME_CHATBAR_CHANNEL"..index] = format(BINDING_NAME_CHATBAR_CHANNEL_FORMAT, newTarget or index)
 	end
 end
 
 function ChatBar_CreateChannelBindingMenu()
 	local buttonHeader = UIDROPDOWNMENU_MENU_VALUE;
 	local chatType, channelIndex = string.gmatch(buttonHeader, "([^%d]*)([%d]+)$")();
+	if not channelIndex then return; end
 	local channelNum, channelName = GetChannelName(tonumber(channelIndex));
-	local channelShortName = ChatBar_GetFirstWord(channelName);
+	if not channelNum or channelNum == 0 or not channelName then return; end
+	local channelShortName = channelKey(channelNum, channelName);
 	
 	--Title
 	local info = {};
@@ -1045,7 +1083,8 @@ function ChatBar_IsListeningForChatType(chatType)
 			end
 		end
 		
-		local blockExtra = ChatBar_ChatTypes[UIDROPDOWNMENU_MENU_VALUE].blockExtra;
+		local entry = ChatBar_ChatTypes[UIDROPDOWNMENU_MENU_VALUE];
+		local blockExtra = entry and entry.blockExtra;
 		if (blockExtra) then
 			for i, v in ipairs(blockExtra) do
 				for index, value in pairs(messageTypeList) do
@@ -1122,22 +1161,26 @@ end
 function ChatBar_UpdateButtons()
 	
 	ChatBar_BarTypes = {};
-	local i = 1;
 	local buttonIndex = 1;
 	if not ChatBar_HideAllButtons then
-		while ChatBar_ChatTypes[i] and buttonIndex <= CHAT_BAR_MAX_BUTTONS do
-			if ChatBar_ChatTypes[i].show() then
+		for _, i in ipairs(orderedButtons()) do
+			if buttonIndex > CHAT_BAR_MAX_BUTTONS then break; end
+			if ChatTypeInfo[ChatBar_ChatTypes[i].type] and ChatBar_ChatTypes[i].show() then
 				local info = ChatTypeInfo[ChatBar_ChatTypes[i].type];
 				ChatBar_BarTypes[ChatBar_ChatTypes[i].type] = buttonIndex;
 				_G["ChatBarFrameButton".. buttonIndex.."Highlight"]:SetVertexColor(info.r, info.g, info.b);
 				_G["ChatBarFrameButton".. buttonIndex.."Flash"]:SetVertexColor(info.r, info.g, info.b);
 				_G["ChatBarFrameButton".. buttonIndex.."Center"]:SetVertexColor(info.r, info.g, info.b);
 				_G["ChatBarFrameButton".. buttonIndex.."Text"]:SetText(ChatBar_ChatTypes[i].shortText());
-				_G["ChatBarFrameButton".. buttonIndex].ChatID = i;
+				local button = _G["ChatBarFrameButton"..buttonIndex];
+				if button.ChatID ~= i then
+					local flash = _G[button:GetName().."Flash"];
+					if flash.pulse then flash.pulse:Stop(); flash:Hide(); end
+				end
+				button.ChatID = i;
 				--_G["ChatBarFrameButton".. buttonIndex]:Show();
 				buttonIndex = buttonIndex+1;
 			end
-			i = i+1;
 		end
 	end
 	local size = (buttonIndex-1)*(16*ChatBar_ButtonScale)+20;
@@ -1155,20 +1198,20 @@ function ChatBar_UpdateButtons()
 		else
 			ChatBarFrame:SetWidth(size);
 		end
-		--/z ChatBarFrame.startpoint = ChatBarFrame:GetRight();ChatBarFrame.endsize = ChatBarFrame:GetLeft() + 260;
-		--/z ChatBarFrame.centerpoint = ChatBarFrame.startpoint + (ChatBarFrame.endsize - ChatBarFrame.startpoint)/2;ChatBarFrame.velocity = 0;ChatBarFrame.isSliding = true;
-		--/z ChatBarFrame.isSliding = nil; ChatBarFrame:SetWidth(180)
-		--/z ChatBar_StartSlidingTo(300)
 	end
 	while buttonIndex <= CHAT_BAR_MAX_BUTTONS do
-		--_G["ChatBarFrameButton".. buttonIndex]:Hide();
-		_G["ChatBarFrameButton".. buttonIndex].ChatID = nil;
+		local button = _G["ChatBarFrameButton"..buttonIndex];
+		button.ChatID = nil;
+		button:Hide();
 		buttonIndex = buttonIndex+1;
 	end
 
 end
 
 function ChatBar_StartSlidingTo(size)
+	if ChatBarFrame.isSliding and ChatBarFrame.endsize == 16 then return; end
+	ChatBarFrame.startsize = ChatBar_GetSize();
+	ChatBarFrame.slideTime = 0;
 	ChatBarFrame.endsize = size;
 	ChatBarFrame.isSliding = true;
 end
@@ -1236,33 +1279,18 @@ function ChatBar_UpdateButtonOrientation()
 	end
 end
 
-function ChatBar_UpdateButtonFlashing()
-	local frame = ChatBarFrame;
-	if ChatBar_ButtonFlashing then
-		frame:RegisterEvent("CHAT_MSG_SAY");
-		frame:RegisterEvent("CHAT_MSG_YELL");
-		frame:RegisterEvent("CHAT_MSG_PARTY");
-		frame:RegisterEvent("CHAT_MSG_RAID");
-		frame:RegisterEvent("CHAT_MSG_RAID_WARNING");
-		frame:RegisterEvent("CHAT_MSG_BATTLEGROUND");
-		frame:RegisterEvent("CHAT_MSG_GUILD");
-		frame:RegisterEvent("CHAT_MSG_OFFICER");
-		frame:RegisterEvent("CHAT_MSG_WHISPER");
-		frame:RegisterEvent("CHAT_MSG_EMOTE");
-		frame:RegisterEvent("CHAT_MSG_CHANNEL");
-	else
-		frame:UnregisterEvent("CHAT_MSG_SAY");
-		frame:UnregisterEvent("CHAT_MSG_YELL");
-		frame:UnregisterEvent("CHAT_MSG_PARTY");
-		frame:UnregisterEvent("CHAT_MSG_RAID");
-		frame:UnregisterEvent("CHAT_MSG_RAID_WARNING");
-		frame:UnregisterEvent("CHAT_MSG_BATTLEGROUND");
-		frame:UnregisterEvent("CHAT_MSG_GUILD");
-		frame:UnregisterEvent("CHAT_MSG_OFFICER");
-		frame:UnregisterEvent("CHAT_MSG_WHISPER");
-		frame:UnregisterEvent("CHAT_MSG_EMOTE");
-		frame:UnregisterEvent("CHAT_MSG_CHANNEL");
+local flashingEvents = {
+	"SAY", "YELL", "PARTY", "PARTY_LEADER", "RAID", "RAID_LEADER", "RAID_WARNING",
+	"INSTANCE_CHAT", "INSTANCE_CHAT_LEADER", "GUILD", "OFFICER", "WHISPER", "BN_WHISPER", "EMOTE", "CHANNEL"
+};
 
+function ChatBar_UpdateButtonFlashing()
+	for _, kind in ipairs(flashingEvents) do
+		if ChatBar_ButtonFlashing then
+			ChatBarFrame:RegisterEvent("CHAT_MSG_"..kind);
+		else
+			ChatBarFrame:UnregisterEvent("CHAT_MSG_"..kind);
+		end
 	end
 end
 
@@ -1313,21 +1341,21 @@ end
 
 function ChatBar_Toggle_LargeButtonsSlide()
 	if not ChatBarFrame.isMoving then
-		ChatBar_LargeButtons_Sliding = true;
+		ChatBar_LargeButtons_Sliding = not ChatBar_LargeButtons_Sliding;
 		ChatBar_StartSlidingTo(16);
 	end
 end
 
 function ChatBar_Toggle_VerticalButtonOrientationSlide()
 	if not ChatBarFrame.isMoving then
-		ChatBar_VerticalDisplay_Sliding = true;
+		ChatBar_VerticalDisplay_Sliding = not ChatBar_VerticalDisplay_Sliding;
 		ChatBar_StartSlidingTo(16);
 	end
 end
 
 function ChatBar_Toggle_AlternateButtonOrientationSlide()
 	if not ChatBarFrame.isMoving then
-		ChatBar_AlternateDisplay_Sliding = true;
+		ChatBar_AlternateDisplay_Sliding = not ChatBar_AlternateDisplay_Sliding;
 		ChatBar_StartSlidingTo(16);
 	end
 end
@@ -1451,7 +1479,7 @@ end
 --------------------------------------------------
 
 function ChatBar_GetFirstWord(s)
-	local firstWord, count = gsub(s, ":?%s.*", "")
+	local firstWord = gsub(s or "", ":?%s.*", "")
 	return firstWord;
 end
 
@@ -1469,127 +1497,34 @@ local STANDARD_CHANNEL_ORDER = {
 	[CHATBAR_GUILDRECRUITMENT] = 6,
 };
 
-BOGUS_CHANNELS = {
-	"morneusgbyfyh",
-	"akufbhfeuinjke",
-	"lkushawdewui",
-	"auwdbadwwho",
-	"uawhbliuernb",
-	"nvcuoiisnejfk",
-	"cmewhumimr",
-	"cliuchbwubine",
-	"omepwucbawy",
-	"yuiwbefmopou"
-};
-
-local CHATBAR_CAPITAL_CITIES = {
-	[CHATBAR_ORGRIMMAR] = 1,
-	[CHATBAR_STORMWIND] = 1,
-	[CHATBAR_IRONFORGE] = 1,
-	[CHATBAR_DARNASSUS] = 1,
-	[CHATBAR_UNDERCITY] = 1,
-	[CHATBAR_THUNDERBLUFF] = 1,
-	[CHATBAR_SHATRATH] = 1,
-	[CHATBAR_EXODAR] = 1,
-	[CHATBAR_SILVERMOON] = 1,
-	[CHATBAR_DALARAN] = 1,
-};
-
---
---	reorderChannels()
---		Stores current channels, Leaves all channels and then rejoins them in a standard ordering.
---		
---
-function ChatBar_ReorderChannels()
-	if UnitOnTaxi("player") then
-		print(CHATBAR_REORDER_FLIGHT_FAIL);
-		-- For some reason channels do not register join/leave in a reasonable amount of time while in transit.
-		return;
-	end
-	
-	local newChannelOrder = {};
-	local openChannelIndex = 1;
-	local currIdentifier, simpleName, inGlobalComm, _;
-	
-	--Get Channel List
-	local list = {GetChannelList()};
-	local currChannelList = {};
-	for i=1, #list, 2 do
-		tinsert(currChannelList, tonumber(list[i]), list[i+1]);
-	end
-	
-	-- Find current standard channels: store and leave
-	for index, chanName in pairs(currChannelList) do
-		if type(chanName) == "string" then
-			_, _, simpleName = strfind(chanName, "(%w+).*");
-			if STANDARD_CHANNEL_ORDER[simpleName] then
-				if ( simpleName == "GlobalComm" ) then 
-					inGlobalComm = true;
-				else
-					newChannelOrder[STANDARD_CHANNEL_ORDER[simpleName]] = simpleName;
+orderedButtons = function()
+	local order, rank = {}, {};
+	for i, entry in ipairs(ChatBar_ChatTypes) do
+		order[i] = i;
+		if ChatBar_SortChannelButtons then
+			local index = tonumber(strmatch(entry.type, "^CHANNEL(%d+)$"));
+			if index then
+				local id, name = GetChannelName(index);
+				rank[i] = 7;
+				if id and id > 0 and name then
+					local short = strmatch(name, "^(.-) %- ") or name;
+					rank[i] = STANDARD_CHANNEL_ORDER[channelKey(id, name)] or STANDARD_CHANNEL_ORDER[short] or 7;
 				end
-				LeaveChannelByName(chanName);
-				currChannelList[index] = nil;
-			end
-		end
-	end
-	
-	-- Find current non-standard channels: store and leave
-	for index, chanName in pairs(currChannelList) do
-		if type(chanName) == "string" then
-			while newChannelOrder[openChannelIndex] do
-				openChannelIndex = openChannelIndex + 1;
-			end
-			newChannelOrder[openChannelIndex] = chanName;
-			LeaveChannelByName(chanName);
-			openChannelIndex = openChannelIndex + 1;
-		end
-	end
-	
-	if inGlobalComm then
-		while newChannelOrder[openChannelIndex] do
-			openChannelIndex = openChannelIndex + 1;
-		end
-		newChannelOrder[openChannelIndex] = "GlobalComm";
-	end
-	
-	print(CHATBAR_REORDER_START);
-	Chronos.schedule(.6, ChatBar_joinChannelsInOrder, newChannelOrder);
-	Chronos.schedule(1.2, function() print(CHATBAR_REORDER_END); end );
-	Chronos.schedule(2, ListChannels );
-end
-
-function ChatBar_joinChannelsInOrder(newChannelOrder)
-	
-	local inACity = CHATBAR_CAPITAL_CITIES[GetRealZoneText()];
-	
-	-- Join channels in new order
-	for i=1, 10 do
-		if newChannelOrder[i] then
-			if ChannelManager_CustomChannelPasswords and ChannelManager_CustomChannelPasswords[newChannelOrder[i]] then
-				JoinChannelByName(newChannelOrder[i], ChannelManager_CustomChannelPasswords[newChannelOrder[i]]);
 			else
-				JoinChannelByName(newChannelOrder[i]);
-			end
-		else
-			-- Allow for hidden trade channel (Unfortunetly if you're not in a city and aren't in trade then numbers will be slightly off)
-			if inACity or STANDARD_CHANNEL_ORDER[CHATBAR_TRADE] ~= i then
-				JoinChannelByName(BOGUS_CHANNELS[i]);
+				rank[i] = 0;
 			end
 		end
 	end
-	Chronos.schedule(.6, ChatBar_leaveExtraChannels, newChannelOrder );
-end
-
-function ChatBar_leaveExtraChannels(newChannelOrder)
-	
-	for i, bogusName in ipairs(BOGUS_CHANNELS) do
-		local channelNum, channelName = GetChannelName(bogusName);
-		if channelName then
-			LeaveChannelByName(channelNum);
-		end
+	if ChatBar_SortChannelButtons then
+		table.sort(order, function(a, b)
+			if rank[a] == rank[b] then return a < b; end
+			return rank[a] < rank[b];
+		end);
 	end
-
+	return order;
 end
 
-
+function ChatBar_ReorderChannels()
+	ChatBar_SortChannelButtons = not ChatBar_SortChannelButtons or nil;
+	ChatBar_UpdateButtons();
+end

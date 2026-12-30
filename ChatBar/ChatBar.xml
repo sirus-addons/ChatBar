@@ -45,12 +45,12 @@
 	  		<OnLeave function="ChatBar_Button_OnLeave"/>
 			<OnClick function="ChatBar_Button_OnClick"/>
 			<OnMouseDown>
-				getglobal(this:GetName().."UpTex_Spec"):Hide();
-				getglobal(this:GetName().."DownTex_Spec"):Show();
+				_G[self:GetName().."UpTex_Spec"]:Hide();
+				_G[self:GetName().."DownTex_Spec"]:Show();
 			</OnMouseDown>
 			<OnMouseUp>
-				getglobal(this:GetName().."UpTex_Spec"):Show();
-				getglobal(this:GetName().."DownTex_Spec"):Hide();
+				_G[self:GetName().."UpTex_Spec"]:Show();
+				_G[self:GetName().."DownTex_Spec"]:Hide();
 			</OnMouseUp>
 		</Scripts>
 		<NormalTexture name="$parentUpTex_Shad" file="Interface\AddOns\ChatBar\Skin\ChanButton_Up_Shad"/>
